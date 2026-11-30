@@ -28,5 +28,5 @@ bash "$SCRIPT_DIR/compare/compare_yolo.sh" "$OLD_PATH" "$NEW_PATH"
 # Sync
 # bash "$SCRIPT_DIR/sync/sync_yolo.sh" "$OLD_PATH" "$NEW_PATH"
 
-# Remove duplicates
-# bash "$SCRIPT_DIR/delete/move_duplicates.sh" "$OLD_PATH" "$NEW_PATH"
+# Remove images listed in a del-* export (pixel-matched, moved to _sync_backup/)
+# python3 "$SCRIPT_DIR/delete/remove_yolo.py" --old "$OLD_PATH" --remove-set "$NEW_PATH" [--deep] [--yes]
