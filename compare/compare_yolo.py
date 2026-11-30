@@ -87,6 +87,9 @@ def scan_dataset(root_path):
     
     return results
 
+MAX_LISTED = 10  # max conflict lines printed to terminal
+
+
 def main():
     # --- HARDCODE PATHS HERE FOR CONVENIENCE ---
     OLD_PATH = "/home/a4000/ducanh/Dataset" # Ví dụ: "/home/a4000/ducanh/Dataset/old"
@@ -105,9 +108,9 @@ def main():
         print("Usage: python compare_yolo.py <old_folder> <new_folder>")
         return
 
-    print(f"[*] Scanning OLD folder: {args.old}")
+    print(f"[compare] OLD: {args.old}")
+    print(f"[compare] NEW: {args.new}")
     old_data = scan_dataset(args.old)
-    print(f"[*] Scanning NEW folder: {args.new}")
     new_data = scan_dataset(args.new)
 
     old_keys = set(old_data.keys())
@@ -194,40 +197,19 @@ def main():
         for item in sorted(added):
             file_detail.append(f"  - {item}")
 
-    # Terminal-only preview (Contains first 20 items)
-    terminal_preview = []
-
-    if common:
-        terminal_preview.append("\n[=] EXISTING images (First 20):")
-        for item in sorted(common)[:20]:
-            terminal_preview.append(f"  - {item}")
-        if len(common) > 20:
-            terminal_preview.append(f"  ... and {len(common) - 20} more")
-
-    if diff_images:
-        terminal_preview.append("\n[~] Images with DIFFERENT pixel content (First 20):")
-        for item in sorted(diff_images)[:20]:
-            terminal_preview.append(f"  - {item}")
-        if len(diff_images) > 20:
-            terminal_preview.append(f"  ... and {len(diff_images) - 20} more")
-
-    if diff_labels:
-        terminal_preview.append("\n[!] Images with DIFFERENT labels (First 20):")
-        for item in sorted(diff_labels)[:20]:
-            terminal_preview.append(f"  - {item}")
-        if len(diff_labels) > 20:
-            terminal_preview.append(f"  ... and {len(diff_labels) - 20} more")
-
-    if added:
-        terminal_preview.append("\n[+] NEW images added (First 20):")
-        for item in sorted(added)[:20]:
-            terminal_preview.append(f"  - {item}")
-        if len(added) > 20:
-            terminal_preview.append(f"  ... and {len(added) - 20} more")
-
-    # Print summary and preview to terminal
-    print("\n".join(summary))
-    print("\n".join(terminal_preview))
+    # Terminal: one summary line + only same-name conflicts (what sync will rename);
+    # the full lists stay in the report file.
+    print(
+        f"[compare] NEW {len(new_keys)} ảnh | mới {len(added)} | trùng tên {len(common)} "
+        f"(khác ảnh {len(diff_images)}, khác label {len(diff_labels)}, thiếu label {len(missing_lbl_in_one)})"
+    )
+    diff_image_set, diff_label_set = set(diff_images), set(diff_labels)
+    conflicts = sorted(diff_image_set | diff_label_set | set(missing_lbl_in_one))
+    for item in conflicts[:MAX_LISTED]:
+        what = [w for w, hit in (("ảnh", item in diff_image_set), ("label", item in diff_label_set)) if hit]
+        print(f"  [~] {item} (khác {'+'.join(what) if what else 'thiếu label'})")
+    if len(conflicts) > MAX_LISTED:
+        print(f"  ... and {len(conflicts) - MAX_LISTED} more")
 
     # Save EVERYTHING to file
     output_path = args.output if args.output else "comparison_report.txt"
@@ -235,7 +217,7 @@ def main():
         f.write("\n".join(summary) + "\n")
         f.write("\n".join(file_detail))
     
-    print(f"\n[v] Báo cáo chi tiết đã được lưu vào: {os.path.abspath(output_path)}")
+    print(f"[compare] Report đầy đủ: {os.path.abspath(output_path)}")
 
 if __name__ == "__main__":
     main()

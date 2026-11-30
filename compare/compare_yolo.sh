@@ -4,9 +4,4 @@
 OLD_PATH="${1:-/home/ubuntu/ducanh/TRAIN_DATA/CarPartSegTrainYOLO}"
 NEW_PATH="${2:-/home/ubuntu/ducanh/New-Data}"
 
-echo "[*] Comparing:"
-echo "    Old: $OLD_PATH"
-echo "    New: $NEW_PATH"
-echo "--------------------------------------"
-
 python "$(dirname "$0")/compare_yolo.py" "$OLD_PATH" "$NEW_PATH"

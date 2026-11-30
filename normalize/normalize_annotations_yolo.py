@@ -16,15 +16,22 @@ import yaml
 import argparse
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
-from tqdm import tqdm
+from collections import Counter
 import logging
 import sys
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
+class _CompactFormatter(logging.Formatter):
+    def format(self, record):
+        msg = record.getMessage()
+        if record.levelno >= logging.WARNING:
+            msg = f"{record.levelname}: {msg}"
+        return f"[normalize] {msg}"
+
+
+_handler = logging.StreamHandler()
+_handler.setFormatter(_CompactFormatter())
+logging.basicConfig(level=logging.INFO, handlers=[_handler])
 logger = logging.getLogger(__name__)
 
 # Default paths (can be overridden by args)
@@ -56,7 +63,6 @@ def load_reference_mapping(reference_path: Path) -> Dict[str, int]:
     for class_id, class_name in data['names'].items():
         class_mapping[class_name.strip()] = class_id
     
-    logger.info(f"Loaded reference mapping with {len(class_mapping)} classes from {reference_path}")
     return class_mapping
 
 
@@ -71,7 +77,6 @@ def find_all_data_yaml_files(root_dir: Path) -> List[Path]:
     # Sort for deterministic processing order
     data_yaml_files.sort()
     
-    logger.info(f"Found {len(data_yaml_files)} data.yaml files in {root_dir}")
     return data_yaml_files
 
 
@@ -122,10 +127,6 @@ def report_class_differences(
     old_used_names, old_unknown_ids, old_used_id_count = get_classes_used_in_labels(reference_yaml_path)
     if old_unknown_ids:
         logger.warning(f"[CLASS CHECK] Unknown IDs in OLD labels: {sorted(old_unknown_ids)}")
-    logger.info(
-        f"[CLASS CHECK] OLD labels use {len(old_used_names)} class names "
-        f"({old_used_id_count} class IDs)"
-    )
 
     has_unmapped_new_classes = False
     for dataset_yaml_path in data_yaml_files:
@@ -137,15 +138,13 @@ def report_class_differences(
         has_unmapped_new_classes |= bool(unmapped_new or new_unknown_ids)
 
         logger.info(
-            f"[CLASS CHECK] {dataset_yaml_path}: NEW labels use {len(new_used_names)} "
-            f"class names ({new_used_id_count} class IDs)"
+            f"Class check {dataset_yaml_path.parent.name}: NEW uses {len(new_used_names)}, "
+            f"OLD uses {len(old_used_names)} (OLD-only: {len(old_only)}) | NEW-only: {new_only or 'none'}"
         )
-        logger.warning(f"  Used only in NEW labels ({len(new_only)}): {new_only or 'none'}")
-        logger.warning(f"  Used only in OLD labels ({len(old_only)}): {old_only or 'none'}")
         if new_unknown_ids:
-            logger.error(f"  Class IDs used in NEW labels but missing from its data.yaml: {sorted(new_unknown_ids)}")
+            logger.error(f"Class ID có trong label nhưng không có trong data.yaml: {sorted(new_unknown_ids)}")
         if unmapped_new:
-            logger.error(f"  Classes used in NEW labels but missing from OLD schema: {unmapped_new}")
+            logger.error(f"Class lạ (không có trong schema OLD): {unmapped_new}")
 
     return has_unmapped_new_classes
 
@@ -187,8 +186,6 @@ def create_class_id_mapping(
         elif class_name_clean in reference_mapping:
             new_id = reference_mapping[class_name_clean]
             id_mapping[old_id] = new_id
-        else:
-            logger.error(f"Class '{class_name}' (ID {old_id}) not found in reference mapping (dataset: {dataset_yaml_path.parent.name})")
     
     return id_mapping, damage_class_ids, old_names_dict
 
@@ -210,8 +207,6 @@ def normalize_data_yaml(
         with open(dataset_yaml_path, 'w', encoding='utf-8') as f:
             yaml.dump(normalized_data, f, allow_unicode=True, sort_keys=False)
         # logger.info(f"Normalized: {dataset_yaml_path}")
-    else:
-        logger.info(f"[DRY RUN] Would normalize: {dataset_yaml_path}")
 
 
 def normalize_label_file(
@@ -220,7 +215,8 @@ def normalize_label_file(
     damage_class_ids: List[int],
     unmapped_ids_found: set,
     old_names_dict: Dict[int, str] = None,
-    dry_run: bool = False
+    dry_run: bool = False,
+    removed_by_class: Optional[Counter] = None
 ) -> Tuple[int, int]:
     """
     Normalize a label .txt file by remapping class IDs and removing damage annotations.
@@ -234,6 +230,8 @@ def normalize_label_file(
     
     if old_names_dict is None:
         old_names_dict = {}
+    if removed_by_class is None:
+        removed_by_class = Counter()
         
     try:
         with open(label_path, 'r', encoding='utf-8') as f:
@@ -264,10 +262,7 @@ def normalize_label_file(
         # Skip damage classes
         if old_class_id in damage_class_ids:
             num_removed += 1
-            class_name = old_names_dict.get(old_class_id, "Unknown")
-            logger.warning(
-                f"[REMOVED ANNOTATION] File: {label_path} | Class ID: {old_class_id} ('{class_name}') | Reason: Damage class | Line: '{line_str}'"
-            )
+            removed_by_class[(old_names_dict.get(old_class_id, "Unknown"), "damage")] += 1
             continue
         
         # Remap class ID
@@ -281,10 +276,7 @@ def normalize_label_file(
             # class IDs that don't conform to the reference schema.
             num_removed += 1
             unmapped_ids_found.add(old_class_id)
-            class_name = old_names_dict.get(old_class_id, "Unknown")
-            logger.warning(
-                f"[REMOVED ANNOTATION] File: {label_path} | Class ID: {old_class_id} ('{class_name}') | Reason: Unmapped class (not in reference schema) | Line: '{line_str}'"
-            )
+            removed_by_class[(old_names_dict.get(old_class_id, "Unknown"), "unmapped")] += 1
     
     if not dry_run:
         with open(label_path, 'w', encoding='utf-8') as f:
@@ -298,7 +290,8 @@ def normalize_label_file(
 def normalize_dataset(
     dataset_yaml_path: Path,
     reference_mapping: Dict[str, int],
-    dry_run: bool = False
+    dry_run: bool = False,
+    removed_by_class: Optional[Counter] = None
 ) -> Tuple[Dict[str, int], set]:
     """
     Normalize a single dataset (data.yaml and all label files).
@@ -327,7 +320,8 @@ def normalize_dataset(
     
     for label_path in label_files:
         num_remapped, num_removed = normalize_label_file(
-            label_path, id_mapping, damage_class_ids, unmapped_ids_found, old_names_dict, dry_run
+            label_path, id_mapping, damage_class_ids, unmapped_ids_found, old_names_dict, dry_run,
+            removed_by_class
         )
         total_remapped += num_remapped
         total_removed += num_removed
@@ -388,61 +382,49 @@ def main():
         data_yaml_files = [f for f in data_yaml_files if args.dataset in str(f)]
         logger.info(f"Filtered to {len(data_yaml_files)} datasets matching '{args.dataset}'")
 
+    logger.info(
+        f"{'DRY-RUN' if args.dry_run else 'EXECUTE'} | ref: {args.reference_yaml} "
+        f"({len(reference_mapping)} classes) | {len(data_yaml_files)} dataset(s) in {args.root_dir}"
+    )
     has_unmapped_new_classes = report_class_differences(
         data_yaml_files, args.reference_yaml, reference_mapping
     )
     if has_unmapped_new_classes and not args.dry_run and not args.acknowledge_class_diff:
         logger.error(
-            "Unsafe NEW label classes found. No files were modified. Review the class check "
-            "above, then rerun with --acknowledge-class-diff to continue."
+            "Dừng, chưa sửa file nào. Sửa nhãn các class lạ ở trên, hoặc chạy lại với "
+            "--acknowledge-class-diff để bỏ các nhãn đó."
         )
         sys.exit(2)
 
-    if args.dry_run:
-        logger.info("=== DRY RUN MODE - No files will be modified ===")
-    else:
-        logger.info("=== EXECUTING CHANGES - Files WILL be modified ===")
-    
+
     # Process each dataset
     all_stats = []
     global_unmapped_ids = set()
-    
-    # Use tqdm for overall progress
-    pbar = tqdm(data_yaml_files, desc="Processing datasets")
-    for data_yaml_path in pbar:
+    removed_by_class = Counter()
+    for data_yaml_path in data_yaml_files:
         try:
-            pbar.set_postfix_str(f"Current: {data_yaml_path.parent.name}")
-            stats, unmapped_ids = normalize_dataset(data_yaml_path, reference_mapping, args.dry_run)
+            stats, unmapped_ids = normalize_dataset(
+                data_yaml_path, reference_mapping, args.dry_run, removed_by_class
+            )
             all_stats.append(stats)
             global_unmapped_ids.update(unmapped_ids)
         except Exception as e:
             logger.error(f"Error processing {data_yaml_path}: {e}")
-            continue
-    
-    # Print summary
-    logger.info("\n" + "="*60)
-    logger.info("SUMMARY")
-    logger.info("="*60)
-    total_datasets = len(all_stats)
+
     total_files = sum(s['label_files'] for s in all_stats)
     total_remapped = sum(s['annotations_remapped'] for s in all_stats)
     total_removed = sum(s['annotations_removed'] for s in all_stats)
-    
-    logger.info(f"Datasets processed: {total_datasets}")
-    logger.info(f"Label files processed: {total_files}")
-    logger.info(f"Annotations remapped: {total_remapped}")
-    logger.info(f"Annotations removed: {total_removed}")
-    
+    logger.info(
+        f"{'DRY-RUN' if args.dry_run else 'DONE'}: {len(all_stats)} dataset(s), {total_files} label files, "
+        f"remapped {total_remapped}, removed {total_removed}"
+    )
+    if removed_by_class:
+        removed = ", ".join(f"'{name}' x{n} ({reason})" for (name, reason), n in removed_by_class.most_common())
+        logger.info(f"Removed: {removed}")
     if global_unmapped_ids:
-        logger.error(f"UNMAPPED CLASS IDs FOUND AND REMOVED: {sorted(list(global_unmapped_ids))}")
-        logger.error("These IDs were in the label files but not mapped to the reference schema.")
-    
+        logger.error(f"Unmapped class IDs removed: {sorted(global_unmapped_ids)}")
     if args.dry_run:
-        logger.info("\n*** This was a DRY RUN - no files were modified ***")
-        logger.info("Run without --dry-run to apply changes")
-    else:
-        logger.info("\n*** PROCESSING COMPLETE ***")
-
+        logger.info("Chạy thử, chưa sửa file. Bỏ --dry-run để chạy thật.")
 
 if __name__ == "__main__":
     main()

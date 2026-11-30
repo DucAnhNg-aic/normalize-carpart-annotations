@@ -8,9 +8,10 @@ print_options() {
     cat <<'EOF'
 Cách dùng: bash sync/sync_yolo.sh [--yes] [--no-rename] [OLD_PATH] [NEW_PATH]
   (không cờ)    Chạy thử (dry-run), không copy gì
-  --yes         Copy thật. File trùng tên nhưng khác nội dung sẽ được đổi tên
-                <timestamp>_<tên> và ghi vào sync_manifest.json (giữ bản cũ)
-  --no-rename   Ghi đè thẳng lên file cũ trùng tên (MẤT bản cũ), dùng kèm --yes
+  --yes         Copy thật. Ảnh trùng tên:
+                  - cùng pixel, khác nhãn -> ghi đè nhãn (nhãn cũ backup vào _sync_backup/)
+                  - khác pixel            -> đổi tên <timestamp>_<tên> + sync_manifest.json
+  --no-rename   Khác pixel thì ghi đè ảnh+nhãn (bản cũ backup vào _sync_backup/), dùng kèm --yes
   -h, --help    Chỉ in hướng dẫn này
 EOF
 }
@@ -51,17 +52,6 @@ done
 OLD_PATH="${1:-$OLD_DEFAULT}"
 NEW_PATH="${2:-$NEW_DEFAULT}"
 
-print_options
-echo "--------------------------------------"
-echo "[*] Syncing:"
-echo "    Target: $OLD_PATH"
-echo "    Source: $NEW_PATH"
-echo "    Mode:   ${YES_FLAG:-DRY-RUN}"
-if [[ -n "$NO_RENAME_FLAG" ]]; then
-    echo "    Option: --no-rename (OVERWRITE conflicting files)"
-else
-    echo "    Option: rename conflicting files + update manifest (default)"
-fi
-echo "--------------------------------------"
+echo "[options] --yes: copy thật (khác nhãn -> ghi đè nhãn, khác ảnh -> rename) | --no-rename: khác ảnh cũng ghi đè | -h: chi tiết"
 
 python3 /home/ubuntu/ducanh/normalize-carpart-annotations/sync/sync_yolo.py --old "$OLD_PATH" --new "$NEW_PATH" $YES_FLAG $NO_RENAME_FLAG

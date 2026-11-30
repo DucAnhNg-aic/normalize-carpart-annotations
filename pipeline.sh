@@ -1,5 +1,11 @@
+#!/bin/bash
 # Pipeline wrapper
 # Default paths (can be overridden via positional arguments: bash pipeline.sh [OLD_PATH] [NEW_PATH])
+# Stops at the first failing step so later steps never run on un-normalized data.
+set -e
+trap 'echo "PIPELINE: STOPPED - step failed (exit $?) at line $LINENO. Fix the error above, then rerun." >&2' ERR
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OLD_PATH="${1:-/home/ubuntu/ducanh/TRAIN_DATA/CarPartSegTrainYOLO}"
 NEW_PATH="${2:-/home/ubuntu/ducanh/New-Data}"
 
@@ -13,14 +19,14 @@ echo "PIPELINE: Downloading images..."
 (cd "$NEW_PATH" && python3 download_images.py)
 
 # Normalize annotations (operates on NEW_PATH)
-python3 normalize/normalize_annotations_yolo.py --root-dir "$NEW_PATH" --reference-yaml "$OLD_PATH/data.yaml"
+python3 "$SCRIPT_DIR/normalize/normalize_annotations_yolo.py" --root-dir "$NEW_PATH" --reference-yaml "$OLD_PATH/data.yaml"
 
 
 # Compare
-bash compare/compare_yolo.sh "$OLD_PATH" "$NEW_PATH"
+bash "$SCRIPT_DIR/compare/compare_yolo.sh" "$OLD_PATH" "$NEW_PATH"
 
 # Sync
-# bash sync/sync_yolo.sh "$OLD_PATH" "$NEW_PATH"
+# bash "$SCRIPT_DIR/sync/sync_yolo.sh" "$OLD_PATH" "$NEW_PATH"
 
 # Remove duplicates
-# bash delete/move_duplicates.sh "$OLD_PATH" "$NEW_PATH"
+# bash "$SCRIPT_DIR/delete/move_duplicates.sh" "$OLD_PATH" "$NEW_PATH"
